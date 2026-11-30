@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { createLinkToken, exchangeToken, sandboxConfigured, transactionUpdates } from "../../../lib/plaid";
+import { bankErrorMessage, createLinkToken, exchangeToken, sandboxConfigured, transactionUpdates } from "../../../lib/plaid";
 import { createSandbox, getSandbox, sandboxCookie, sandboxLifetime } from "../../../lib/sandbox";
 
 const json = NextResponse.json;
@@ -12,9 +13,10 @@ export async function sandboxBank(request: NextRequest) {
     const id = request.cookies.get(sandboxCookie)?.value;
     const session = getSandbox(id);
     if (operation === "link" && !session?.accessToken) {
-      const sessionId = session ? id! : createSandbox();
+      const sessionId = session ? id! : randomUUID();
       const response = json({ linkToken: await createLinkToken(sessionId) });
       if (!session) {
+        createSandbox(sessionId);
         response.cookies.set(sandboxCookie, sessionId, {
           httpOnly: true, secure: request.nextUrl.protocol === "https:",
           sameSite: "lax", path: "/", maxAge: sandboxLifetime,
@@ -44,7 +46,7 @@ export async function sandboxBank(request: NextRequest) {
     } finally {
       session.busy = false;
     }
-  } catch {
-    return json({ error: "Plaid Sandbox request failed. Check your Sandbox keys and try again." }, { status: 502 });
+  } catch (error) {
+    return json({ error: bankErrorMessage(error) }, { status: 502 });
   }
 }

@@ -1,5 +1,4 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
 import type { Transaction } from "./calendar";
 
 export const sandboxCookie = "daybook_sandbox";
@@ -22,16 +21,14 @@ export function getSandbox(id: string | undefined) {
   return session && session.expires > Date.now() ? session : undefined;
 }
 
-export function createSandbox() {
+export function createSandbox(id: string) {
   const now = Date.now();
   for (const [id, session] of sessions) {
     if (session.expires <= now) sessions.delete(id);
   }
   if (sessions.size >= 64) throw new Error("Sandbox session limit reached");
-  const id = randomUUID();
   sessions.set(id, {
     expires: now + sandboxLifetime * 1000, cursor: null, ready: false,
     transactions: new Map(), busy: false,
   });
-  return id;
 }

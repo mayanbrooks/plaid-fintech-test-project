@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { admin, configured, session } from "../../../lib/supabase";
-import { createLinkToken, decrypt, encrypt, exchangeToken, plaid, plaidConfigured, transactionUpdates } from "../../../lib/plaid";
+import { bankErrorMessage, createLinkToken, decrypt, encrypt, exchangeToken, plaid, plaidConfigured, transactionUpdates } from "../../../lib/plaid";
 
 import { sandboxBank } from "./sandbox";
 
@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
     }
 
     return json({ error: "This bank action is unavailable." }, { status: 409 });
-  } catch {
-    return json({ error: "The bank request failed. Please try again." }, { status: 502 });
+  } catch (error) {
+    return json({ error: bankErrorMessage(error) }, { status: 502 });
   }
 }

@@ -7,15 +7,43 @@ export function plaidConfigured() {
     process.env.SUPABASE_SECRET_KEY && Buffer.from(process.env.PLAID_TOKEN_KEY ?? "", "base64").length === 32);
 }
 
+const credentialErrors = new Set(["INVALID_API_KEYS", "INVALID_CLIENT_ID", "INVALID_SECRET"]);
+
+export class PlaidRequestError extends Error {
+  constructor(readonly path: string, readonly status: number, readonly code: string) {
+    super("Plaid request failed");
+  }
+}
+
+export function bankErrorMessage(error: unknown) {
+  if (!(error instanceof PlaidRequestError)) return "The bank request failed. Please try again.";
+  console.error("Plaid Sandbox request failed", { endpoint: error.path, status: error.status, code: error.code });
+  if (credentialErrors.has(error.code)) {
+    return "Plaid rejected the API keys. Check that PLAID_CLIENT_ID and PLAID_SECRET are from the same Plaid Dashboard and that the secret is for Sandbox.";
+  }
+  if (error.code === "NETWORK_ERROR") return "Daybook could not reach Plaid Sandbox. Check your connection and try again.";
+  return "Plaid Sandbox returned " + error.code + ".";
+}
+
 export async function plaid<T>(path: string, payload: object): Promise<T> {
-  const response = await fetch("https://sandbox.plaid.com" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    cache: "no-store",
-    body: JSON.stringify({ ...payload, client_id: process.env.PLAID_CLIENT_ID, secret: process.env.PLAID_SECRET }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error("Plaid request failed");
+  let response: Response;
+  try {
+    response = await fetch("https://sandbox.plaid.com" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ ...payload, client_id: process.env.PLAID_CLIENT_ID, secret: process.env.PLAID_SECRET }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new PlaidRequestError(path, 0, "NETWORK_ERROR");
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const code = body?.error_code;
+    throw new PlaidRequestError(path, response.status,
+      typeof code === "string" && /^[A-Z][A-Z_]{2,63}$/.test(code) ? code : "UNKNOWN_ERROR");
+  }
   return response.json();
 }
 

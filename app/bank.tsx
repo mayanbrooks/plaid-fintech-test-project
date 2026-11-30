@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Script from "next/script";
 import { useRouter } from "next/navigation";
-import { usePlaidLink } from "react-plaid-link";
+import type { PlaidHandler } from "react-plaid-link";
 
 async function bank(operation: string, publicToken?: string) {
   const response = await fetch("/api/bank", {
@@ -17,18 +18,56 @@ async function bank(operation: string, publicToken?: string) {
 
 export function Bank({ connected, enabled }: { connected: boolean; enabled: boolean }) {
   const router = useRouter();
-  const [token, setToken] = useState<string | null>(null);
+  const handler = useRef<PlaidHandler>(null);
+  const mounted = useRef(false);
+  const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      handler.current?.destroy();
+      handler.current = null;
+    };
+  }, []);
 
   async function run(operation: string, publicToken?: string) {
     setBusy(true);
     setMessage("");
     let linked = false;
+    let linkOpen = false;
     try {
       const result = await bank(operation, publicToken);
+      if (!mounted.current) return;
       if (result.linkToken) {
-        setToken(result.linkToken);
+        if (!window.Plaid) throw new Error("Plaid Link could not load. Reload the page and try again.");
+        const close = () => {
+          if (handler.current !== instance) return false;
+          handler.current = null;
+          instance.destroy();
+          return true;
+        };
+        const instance = window.Plaid.create({
+          token: result.linkToken,
+          onSuccess: (token) => {
+            if (!close()) return;
+            if (token) void run("exchange", token);
+            else {
+              setBusy(false);
+              setMessage("Plaid did not return a connection token. Try again.");
+            }
+          },
+          onExit: (error) => {
+            if (!close()) return;
+            setBusy(false);
+            setMessage(error ? "Plaid could not complete the connection. Please try again." : "Connection canceled.");
+          },
+        });
+        handler.current = instance;
+        instance.open();
+        linkOpen = true;
         return;
       }
       if (operation === "exchange") {
@@ -39,35 +78,25 @@ export function Bank({ connected, enabled }: { connected: boolean; enabled: bool
       setMessage("Refresh complete. Initial history may take a few minutes.");
       router.refresh();
     } catch (error) {
-      setMessage(linked ? "Bank connected. Use Refresh transactions to retry the import." :
-        error instanceof Error ? error.message : "Please try again.");
+      const instance = handler.current;
+      handler.current = null;
+      instance?.destroy();
+      const reason = error instanceof Error ? error.message : "Please try again.";
+      setMessage(linked ? "Bank connected. " + reason + " Use Refresh transactions to retry." : reason);
       if (linked) router.refresh();
     } finally {
-      setBusy(false);
+      if (!linkOpen) setBusy(false);
     }
   }
 
-  const { open, ready, error } = usePlaidLink({
-    token,
-    onSuccess: (publicToken) => {
-      setToken(null);
-      void run("exchange", publicToken);
-    },
-    onExit: (linkError) => {
-      setToken(null);
-      setMessage(linkError ? "Plaid could not complete the connection. Please try again." : "Connection canceled.");
-    },
-  });
-
-  useEffect(() => {
-    if (token && ready) open();
-  }, [token, ready, open]);
-
   return <div className="bank-actions">
-    <button className="button" disabled={!enabled || busy || Boolean(token && !error)}
+    {enabled && !connected && <Script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"
+      onReady={() => setReady(Boolean(window.Plaid))}
+      onError={() => setMessage("Plaid Link could not load. Reload the page to try again.")} />}
+    <button className="button" disabled={!enabled || busy || (!connected && !ready)}
       onClick={() => void run(connected ? "sync" : "link")}>
-      {busy || (token && !error) ? "Working…" : connected ? "Refresh transactions" : "Connect bank"}
+      {busy ? "Working…" : connected ? "Refresh transactions" : "Connect bank"}
     </button>
-    <p role="status">{!enabled ? "Plaid Sandbox setup is required." : error && token ? "Plaid Link could not load. Try again." : message}</p>
+    <p role="status">{!enabled ? "Plaid Sandbox setup is required." : message}</p>
   </div>;
 }
