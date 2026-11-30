@@ -1,0 +1,38 @@
+{
+  "name": "plaid-fintech-test-project",
+  "version": "1.0.0",
+  "directories": {
+    "lib": "lib"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mayanbrooks/plaid-fintech-test-project.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/mayanbrooks/plaid-fintech-test-project/issues"
+  },
+  "homepage": "https://github.com/mayanbrooks/plaid-fintech-test-project#readme",
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-plaid-link": "^5.0.0",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  },
+  "private": true
+}
