@@ -13,7 +13,16 @@ npm run dev
 
 Open http://localhost:3000 and select **Try the sample calendar**. The demo uses invented transactions and needs no accounts or keys.
 
-## Enable accounts and bank linking
+## Try Plaid Sandbox without Supabase
+
+1. Copy `.env.example` to `.env.local`. In the [Plaid Dashboard API Keys page](https://dashboard.plaid.com/developers/keys), get your client ID and **Sandbox** secret. Set `PLAID_CLIENT_ID` and `PLAID_SECRET` locally and leave the other variables blank.
+2. Start or restart `npm run dev`, open http://localhost:3000, and select **Try Plaid Sandbox** → **Connect bank**.
+3. Choose First Platypus Bank in Plaid Link. Enter `user_good` and `pass_good` for a basic test, or `user_transactions_dynamic` and any nonblank password for more realistic transaction history. [Plaid test credentials](https://plaid.com/docs/sandbox/test-credentials/)
+4. Open a day in the calendar. If Plaid is still preparing the initial history, wait a few minutes and select **Refresh transactions**.
+
+Sandbox-only mode keeps the access token and transactions in server memory, scoped to a browser cookie. A server restart or an eight-hour session expiration requires reconnecting. Keep your Plaid API secret in your local environment.
+
+## Optional Supabase setup for persistent accounts
 
 1. Create a Supabase project and run `supabase/schema.sql` in its SQL Editor.
 2. Set the Supabase Auth Site URL to your local app URL. Keep email confirmation enabled and update these Auth email templates:

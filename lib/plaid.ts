@@ -1,4 +1,5 @@
 import "server-only";
+import type { Transaction } from "./calendar";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 export function plaidConfigured() {
@@ -34,4 +35,75 @@ export function decrypt(value: string) {
   const decipher = createDecipheriv("aes-256-gcm", key(), bytes.subarray(0, 12));
   decipher.setAuthTag(bytes.subarray(12, 28));
   return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8");
+}
+
+export function sandboxConfigured() {
+  return Boolean(process.env.PLAID_CLIENT_ID && process.env.PLAID_SECRET);
+}
+
+export async function createLinkToken(userId: string) {
+  const result = await plaid<{ link_token: string }>("/link/token/create", {
+    client_name: "Daybook", user: { client_user_id: userId }, products: ["transactions"],
+    country_codes: ["US"], language: "en", transactions: { days_requested: 90 },
+  });
+  return result.link_token;
+}
+
+export function exchangeToken(publicToken: string) {
+  return plaid<{ access_token: string; item_id: string }>("/item/public_token/exchange", {
+    public_token: publicToken,
+  });
+}
+
+type PlaidTransaction = {
+  transaction_id: string;
+  date: string;
+  merchant_name: string | null;
+  name: string;
+  amount: number;
+  iso_currency_code: string | null;
+  pending: boolean;
+  personal_finance_category?: { primary: string };
+};
+
+type SyncPage = {
+  added: PlaidTransaction[];
+  modified: PlaidTransaction[];
+  removed: { transaction_id: string }[];
+  has_more: boolean;
+  next_cursor: string;
+  transactions_update_status?: string;
+};
+
+export async function transactionUpdates(access_token: string, initialCursor: string | null, historyReady: boolean) {
+  let cursor = initialCursor;
+  let ready = historyReady;
+  const changed = new Map<string, Transaction>();
+  const removed = new Set<string>();
+
+  for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
+    const page = await plaid<SyncPage>("/transactions/sync", {
+      access_token, ...(cursor ? { cursor } : {}), count: 500,
+    });
+    for (const transaction of [...page.added, ...page.modified]) {
+      const id = transaction.transaction_id;
+      removed.delete(id);
+      changed.set(id, {
+        id, date: transaction.date, name: transaction.merchant_name || transaction.name,
+        cents: Math.round(transaction.amount * 100),
+        category: transaction.personal_finance_category?.primary ?? "UNCATEGORIZED",
+        currency: transaction.iso_currency_code, pending: transaction.pending,
+      });
+    }
+    for (const { transaction_id } of page.removed) {
+      changed.delete(transaction_id);
+      removed.add(transaction_id);
+    }
+    cursor = page.next_cursor;
+    ready ||= page.transactions_update_status === "HISTORICAL_UPDATE_COMPLETE";
+    if (page.has_more) continue;
+
+    return { cursor, ready, changed: [...changed.values()], removed: [...removed] };
+  }
+  throw new Error("Transaction sync exceeded page limit");
 }

@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Calendar } from "./calendar";
 import { Bank } from "./bank";
 import { authenticate, logout, resetPassword, updatePassword } from "./actions";
 import { admin, configured, session } from "../lib/supabase";
-import { plaidConfigured } from "../lib/plaid";
+import { plaidConfigured, sandboxConfigured } from "../lib/plaid";
+import { getSandbox, sandboxCookie } from "../lib/sandbox";
 import { offsetMonth, samples, today, type Transaction } from "../lib/calendar";
 
 const messages: Record<string, string> = {
@@ -36,11 +38,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const demo = view === "demo";
   const app = view === "app";
   const auth = ["signup", "login", "reset", "password"].includes(String(view));
-  const { data } = configured() ? await (await session()).auth.getUser() : { data: { user: null } };
-  if ((app || view === "password") && !data.user) redirect("/?view=login");
+  const accountsEnabled = configured();
+  const sandboxMode = !accountsEnabled;
+  const { data } = accountsEnabled ? await (await session()).auth.getUser() : { data: { user: null } };
+  if (((app && accountsEnabled) || view === "password") && !data.user) redirect("/?view=login");
   let connection: { history_ready: boolean } | null = null;
   let transactions: Transaction[] = [];
   let dataError = false;
+  if (app && sandboxMode && sandboxConfigured()) {
+    const sandbox = getSandbox((await cookies()).get(sandboxCookie)?.value);
+    if (sandbox?.accessToken) {
+      connection = { history_ready: sandbox.ready };
+      transactions = [...sandbox.transactions.values()].filter((entry) => entry.date.startsWith(month));
+    }
+  }
+  const bankEnabled = sandboxMode ? sandboxConfigured() : plaidConfigured();
   if (app && data.user && process.env.SUPABASE_SECRET_KEY) {
     const db = admin();
     const owner = data.user.id;
@@ -58,7 +70,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">◫</span> Daybook</Link>
       <nav aria-label="Main navigation">
         {data.user ? <><Link href="/?view=app">Calendar</Link><form action={logout}><button className="plain">Log out</button></form></>
-          : <><Link href="/?view=login">Log in</Link><Link className="button small" href="/?view=signup">Get started</Link></>}
+          : accountsEnabled ? <><Link href="/?view=login">Log in</Link><Link className="button small" href="/?view=signup">Get started</Link></>
+          : <Link className="button small" href="/?view=app">Try Plaid Sandbox</Link>}
       </nav>
     </header>
     <main className="shell">
@@ -68,7 +81,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           <h1>See where your<br />money <em>goes.</em></h1>
           <p className="intro">See what you spent each day. Open any date to find the purchases behind the total and spot habits over time.</p>
           <div className="hero-actions">
-            <Link className="button" href={data.user ? "/?view=app" : "/?view=signup"}>{data.user ? "Open your calendar" : "Get started"}</Link>
+            <Link className="button" href={data.user || sandboxMode ? "/?view=app" : "/?view=signup"}>{data.user ? "Open your calendar" : sandboxMode ? "Try Plaid Sandbox" : "Get started"}</Link>
             <Link className="secondary" href="/?view=demo">Try the sample calendar</Link>
           </div>
         </section>
@@ -91,8 +104,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         <Link href={view === "login" ? "/?view=signup" : "/?view=login"}>{view === "login" ? "Create an account" : "Back to login"}</Link>
       </section>}
       {(demo || (app && connection && !dataError)) && <section className="dashboard">
-        <div className="dashboard-heading"><div><p className="label">{demo ? "Sample data" : "Your spending"}</p><h1>Spending calendar</h1></div>
-          {!demo && <Bank connected enabled={plaidConfigured()} />}
+        <div className="dashboard-heading"><div><p className="label">{demo ? "Sample data" : sandboxMode ? "Plaid Sandbox" : "Your spending"}</p><h1>Spending calendar</h1></div>
+          {!demo && <Bank connected enabled={bankEnabled} />}
         </div>
         {!demo && !connection?.history_ready && <p className="notice">Transaction history is importing. Refresh in a few minutes for the latest activity.</p>}
         <Calendar key={month} month={month} transactions={demo ? samples(month) : transactions} demo={demo}
@@ -102,7 +115,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         <p className="label">Plaid Sandbox</p>
         <h1>{dataError ? "Bank data is unavailable" : "Connect your bank"}</h1>
         <p className="muted">{dataError ? "Reload the page to try again." : "Link a test account through Plaid to see its posted purchases in your calendar."}</p>
-        {!dataError && <Bank connected={false} enabled={plaidConfigured()} />}
+        {!dataError && <Bank connected={false} enabled={bankEnabled} />}
+        {sandboxMode && !bankEnabled && <p className="muted">Set PLAID_CLIENT_ID and PLAID_SECRET in .env.local, then restart the app.</p>}
         <Link href="/?view=demo">Explore the sample calendar</Link>
       </section>}
     </main>
